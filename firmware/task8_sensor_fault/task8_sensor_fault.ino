@@ -1,20 +1,25 @@
-
+#include <HTTPClient.h>
+#include <WiFiClientSecure.h>
 #include <WiFi.h>
 #include <WebServer.h>
 #include "DHT.h"
 #include "index.h"
+#include "secrets.h"   // NEW: ssid, password, SERVER_URL, API_KEY
 
 #define DHT_PIN 12
 #define GAS_PIN 4
 
-WebServer server(80);
 
-bool useFakeData = true;
-bool sensorOK = false;
+WebServer server(80); // Initialize port 80 for the server.
+
+bool useFakeData = false; // Activates a DEMO mode
+bool sensorOK = false; // Flag that indicates if the sensor is failing
 
 DHT dht(DHT_PIN, DHT22);
-unsigned long lastDhtTime = 0;
 
+
+// These values are to initialize temp, hum, gas
+// additionaly we declare a timer for usage in void loop with the buffer size
 float temperature = 0.0;
 int humidity = 0;
 int gas = 0;
@@ -30,11 +35,12 @@ bool alarmActive = false;
 
 unsigned long lastTime = 0;
 unsigned long lastPrintTime = 0;
+unsigned long lastPostTime = 0;   // NEW: timer for sending to the server
 int counter = 0;
 bool ledState = false;
 
-const char *ssid = "INFINITUMA2B6";
-const char *password = "g";
+
+// (ssid and password were removed from here: they are now in secrets.h)
 
 
 void handleRoot() {
@@ -51,6 +57,30 @@ void handleData(){
   server.send(200, "application/json", buffer);
 }
 
+void sendReading(){
+  if(WiFi.status() != WL_CONNECTED) return;
+
+  char body[200];
+  snprintf(body, sizeof(body),
+    "{\"temperature_c\":%.1f,\"humidity_pct\":%d,\"gas_level\":%d,\"sensor_ok\":%s,\"alarm_active\":%s}",
+    temperature, humidity, gas,
+    sensorOK ? "true" : "false",
+    alarmActive ? "true" : "false");
+
+  WiFiClientSecure client;
+  client.setInsecure();      // encrypts, but does not verify the server's certificate
+
+  HTTPClient http;
+  http.begin(client, SERVER_URL);
+  http.addHeader("Content-Type", "application/json");
+  http.addHeader("x-api-key", API_KEY);
+  http.setTimeout(5000);     // the secure handshake takes longer
+
+  int code = http.POST(body);
+  Serial.printf("POST -> %d\n", code);
+  http.end();
+}
+
 void setup() {
   // put your setup code here, to run once:
   Serial.begin(115200);
@@ -60,6 +90,10 @@ void setup() {
     Serial.print(".");
   }
   Serial.println(WiFi.localIP());
+
+  pinMode(GAS_PIN, INPUT);
+  analogSetPinAttenuation(GAS_PIN, ADC_11db);
+
 
   server.on("/hello", handleHello);
   server.on("/data", handleData);
@@ -77,6 +111,8 @@ void loop() {
   
   unsigned long now = millis();
   
+
+
   if(now - lastValueTime >= 2000){
     lastValueTime = now;
     
@@ -89,6 +125,7 @@ void loop() {
     } else{
       float temp = dht.readTemperature();
       float hum = dht.readHumidity();
+      int mv = analogReadMilliVolts(GAS_PIN);
       if(isnan(temp) || isnan(hum)){
         Serial.println("Sensor read failed");
         sensorOK = false;
@@ -97,7 +134,8 @@ void loop() {
         humidity = hum;
         sensorOK = true;
       }
-      gas = map(analogRead(GAS_PIN), 0, 4095, 0, 100);
+      gas = constrain(map(mv, 450, 1750, 0 , 100), 0 , 100);
+      Serial.printf("gas pin: %d mV -> index %d\n", mv, gas);
       
     }
 
@@ -108,6 +146,14 @@ void loop() {
     }
     alarmActive = tempHighState || (gas >= gasLimit);
   }
+
+
+  // NEW: send to the server every 10 s
+  if(now - lastPostTime >= 10000){
+    lastPostTime = now;
+    sendReading();
+  }
+
 
   if(now - lastTime >= 500){
     lastTime = now;
