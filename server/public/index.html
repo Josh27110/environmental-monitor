@@ -1,0 +1,91 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Monitor Ambiental</title>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4"></script>
+<style>
+  body { font-family: sans-serif; margin: 0; padding: 16px; background: #f4f4f4; }
+  h1 { font-size: 20px; margin: 0 0 4px; }
+  .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; margin-top: 12px; }
+  .card { background: #fff; border-radius: 8px; padding: 12px; }
+  .card small { color: #666; }
+  .card b { display: block; font-size: 28px; }
+  .card.alarm { background: #c62828; color: #fff; }
+  .card.alarm small { color: #fff; }
+  .chart { background: #fff; border-radius: 8px; padding: 12px; margin-top: 12px; height: 320px; position: relative; }
+</style>
+</head>
+<body>
+<h1>Monitor Ambiental</h1>
+<div id="estado">Cargando...</div>
+
+<div class="cards">
+  <div class="card"><small>Temperatura</small><b id="temp">--</b></div>
+  <div class="card"><small>Humedad</small><b id="hum">--</b></div>
+  <div class="card"><small>Nivel de gas</small><b id="gas">--</b></div>
+  <div class="card" id="alarmCard"><small>Alarma</small><b id="alarm">--</b></div>
+</div>
+
+<div class="chart"><canvas id="chart"></canvas></div>
+
+<script>
+const $ = id => document.getElementById(id);
+
+const chart = new Chart($('chart'), {
+  type: 'line',
+  data: {
+    labels: [],
+    datasets: [
+      { label: 'Temperatura (°C)', data: [], borderColor: '#e65100' },
+      { label: 'Humedad (%)',      data: [], borderColor: '#1565c0' },
+      { label: 'Gas (%)',          data: [], borderColor: '#2e7d32' }
+    ]
+  },
+  options: {
+    animation: false,
+    maintainAspectRatio: false,
+    elements: { point: { radius: 0 }, line: { borderWidth: 2 } },
+    scales: {
+      x: { ticks: { maxTicksLimit: 5, maxRotation: 0 } },
+      y: { min: 0, max: 100 }
+    },
+    plugins: { legend: { position: 'bottom', labels: { boxWidth: 12 } } }
+  }
+});
+
+async function refresh() {
+  try {
+    const res = await fetch('/api/readings?limit=50');
+    const rows = (await res.json()).sort((a, b) => a.measured_at.localeCompare(b.measured_at));
+    if (rows.length === 0) { $('estado').textContent = 'Sin lecturas todavía'; return; }
+
+    const last = rows[rows.length - 1];
+    const hora = new Date(last.measured_at).toLocaleTimeString('es-MX');
+    const edad = (Date.now() - new Date(last.measured_at)) / 1000;
+    $('estado').textContent = edad < 30
+      ? 'En línea · última lectura ' + hora
+      : 'Sin datos recientes · última lectura ' + hora;
+
+    $('temp').textContent = last.sensor_ok ? last.temperature_c.toFixed(1) + ' °C' : 'Sensor falla';
+    $('hum').textContent  = last.sensor_ok ? last.humidity_pct + ' %' : 'Sensor falla';
+    $('gas').textContent  = last.gas_level + ' %';
+    $('alarm').textContent = last.alarm_active ? 'ACTIVA' : 'Normal';
+    $('alarmCard').classList.toggle('alarm', !!last.alarm_active);
+
+    chart.data.labels = rows.map(r => new Date(r.measured_at).toLocaleTimeString('es-MX', { hour12: false }));
+    chart.data.datasets[0].data = rows.map(r => r.temperature_c);
+    chart.data.datasets[1].data = rows.map(r => r.humidity_pct);
+    chart.data.datasets[2].data = rows.map(r => r.gas_level);
+    chart.update();
+  } catch (e) {
+    $('estado').textContent = 'Error de conexión con el servidor';
+  }
+}
+
+refresh();
+setInterval(refresh, 5000);
+</script>
+</body>
+</html>

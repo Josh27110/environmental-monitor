@@ -5,6 +5,8 @@ const app = express();
 
 app.use(express.json());
 
+app.use(express.static(__dirname + '/public'));
+
 // NEW: hash function and database lookup
 const sha256 = (txt) => crypto.createHash('sha256').update(txt).digest('hex');
 const findDevice = db.prepare('SELECT id, name FROM device WHERE api_key_hash = ?');
